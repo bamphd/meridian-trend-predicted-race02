@@ -183,30 +183,82 @@ class Bot:
 
     def order(self, symbol: str, side: str, notional: float | None = None,
               qty: float | None = None) -> dict:
-        self.state["n"] += 1
-        self.save()
-        payload = {
-            "client_order_id": f"mf1.{self.commit8}.{self.state['n']}",
-            "symbol": symbol, "asset_class": "crypto", "side": side,
-            "type": "market", "time_in_force": "gtc",
-        }
-        if notional is not None:
-            payload["notional"] = f"{notional:.2f}"
-        else:
-            payload["qty"] = f"{qty:.8f}".rstrip("0").rstrip(".")
-        # Order placement can be slow at the venue edge; client_order_id is
-        # idempotent, so one retry with the identical body is safe.
-        code, data = http_json("POST", f"{API}/v1/orders", self.key, payload, timeout=60)
-        if code == 0:
-            time.sleep(5)
-            code, data = http_json("POST", f"{API}/v1/orders", self.key, payload, timeout=60)
-        log("order", symbol=symbol, side=side, notional=notional, qty=qty,
-            http=code, client_order_id=payload["client_order_id"],
-            reply=str(data)[:240])
-        if code in (200, 201, 202):
-            self.state["orders"] += 1
+        """Place a market order, slicing around the venue volume cap.
+
+        predicted.gg refuses an order above 10% of the symbol's last-minute
+        traded volume (422 volume_cap with max_qty). Slice notional orders
+        into <=$400 chunks up front, and on a volume_cap refusal retry the
+        remainder at the venue's stated max size until done.
+        """
+        remaining_notional = notional
+        remaining_qty = qty
+        last: dict = {}
+        guard = 0
+        while guard < 40:
+            guard += 1
+            if remaining_notional is not None:
+                if remaining_notional < 20:
+                    break
+                chunk_notional = min(400.0, remaining_notional)
+                chunk_qty = None
+            else:
+                if remaining_qty is None or remaining_qty <= 0:
+                    break
+                chunk_notional = None
+                chunk_qty = remaining_qty
+            self.state["n"] += 1
             self.save()
-        return data
+            payload = {
+                "client_order_id": f"mf1.{self.commit8}.{self.state['n']}",
+                "symbol": symbol, "asset_class": "crypto", "side": side,
+                "type": "market", "time_in_force": "gtc",
+            }
+            if chunk_notional is not None:
+                payload["notional"] = f"{chunk_notional:.2f}"
+            else:
+                payload["qty"] = f"{chunk_qty:.8f}".rstrip("0").rstrip(".")
+            # Order placement can be slow at the venue edge; client_order_id
+            # is idempotent, so one retry with the identical body is safe.
+            code, data = http_json("POST", f"{API}/v1/orders", self.key, payload, timeout=60)
+            if code == 0:
+                time.sleep(5)
+                code, data = http_json("POST", f"{API}/v1/orders", self.key, payload, timeout=60)
+            log("order", symbol=symbol, side=side, notional=chunk_notional,
+                qty=chunk_qty, http=code,
+                client_order_id=payload["client_order_id"],
+                reply=str(data)[:240])
+            last = data
+            if code in (200, 201, 202):
+                self.state["orders"] += 1
+                self.save()
+                if remaining_notional is not None:
+                    remaining_notional -= chunk_notional
+                else:
+                    remaining_qty = 0
+                if remaining_notional is not None and remaining_notional >= 20:
+                    time.sleep(10)
+                continue
+            details = data.get("details", {}) if isinstance(data, dict) else {}
+            if code == 422 and details.get("reason") == "volume_cap":
+                max_qty = float(details.get("max_qty", 0) or 0)
+                if remaining_qty is not None and max_qty > 0:
+                    # Sell what the venue allows now, loop for the rest.
+                    self.order(symbol, side, qty=min(remaining_qty, max_qty * 0.95))
+                    remaining_qty -= min(remaining_qty, max_qty * 0.95)
+                    time.sleep(10)
+                    continue
+                if remaining_notional is not None:
+                    remaining_notional = min(remaining_notional, 200.0)
+                    # fall through to a smaller chunk next loop via cap:
+                    chunk_cap = 200.0
+                    self.state["chunk_cap"] = chunk_cap
+                    time.sleep(20)
+                    # shrink by placing one $200 chunk directly
+                    self.order(symbol, side, notional=min(200.0, remaining_notional))
+                    remaining_notional -= min(200.0, remaining_notional)
+                    continue
+            break
+        return last
 
     def flatten(self, positions: dict[str, dict], reason: str) -> None:
         for sym, pos in positions.items():
