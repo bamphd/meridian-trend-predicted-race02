@@ -41,6 +41,8 @@ REBALANCE_BAND_USD = 700.0        # ignore target deltas smaller than this
 CYCLE_SECONDS = 600               # evaluate every 10 minutes
 FLATTEN_BEFORE_DEADLINE_S = 45 * 60
 TRANCHES = 3                      # slice each fresh entry into 3 fills
+TRIM_INTERVAL_S = 3 * 3600        # periodic profit-trim cadence
+TRIM_USD = 900.0                  # trim size; re-entered next cycle if trend holds
 HEADERS = [
     "-H", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
           "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -230,6 +232,21 @@ class Bot:
                              for k, v in s.items()})
         weights = target_weights(signals)
         log("targets", weights=weights)
+        # Periodic profit trim: gamma=10 rewards locking gains and cutting
+        # variance, so every few hours shave the largest holding; the next
+        # cycle re-enters toward target only if the trend still holds.
+        last_trim = self.state.get("last_trim", 0)
+        if positions and now.timestamp() - last_trim >= TRIM_INTERVAL_S:
+            sym = max(positions, key=lambda s: float(positions[s]["qty"]))
+            qty = float(positions[sym]["qty"])
+            price_now = next((s["price"] for s in signals
+                              if s.get("symbol") == sym and s.get("ok")), None)
+            if price_now and qty * price_now > TRIM_USD * 1.5:
+                self.state["last_trim"] = now.timestamp()
+                self.save()
+                log("trim", symbol=sym, usd=TRIM_USD)
+                self.order(sym, "sell", qty=min(qty, TRIM_USD / price_now))
+                return
         price = {s["symbol"]: s["price"] for s in signals if s.get("ok")}
         for sym in ASSETS:
             if sym not in price:
