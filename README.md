@@ -1,6 +1,8 @@
 # Meridian Trend — predicted-crypto-race-02
 
-[![make.fun](https://make.fun/og/bounty/predicted-crypto-race-02.png)](https://make.fun/bounty/predicted-crypto-race-02)
+[![make.fun · predicted-crypto-race-02](https://make.fun/badge/predicted-crypto-race-02.svg)](https://make.fun/bounty/predicted-crypto-race-02?utm_source=github&utm_medium=readme&utm_campaign=predicted-crypto-race-02)
+[![rank](https://make.fun/badge/predicted-crypto-race-02/bamphd/meridian-trend-predicted-race02/rank.svg)](https://make.fun/bounty/predicted-crypto-race-02/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=predicted-crypto-race-02)
+[![reward](https://make.fun/badge/predicted-crypto-race-02/bamphd/meridian-trend-predicted-race02/reward.svg)](https://make.fun/bounty/predicted-crypto-race-02?utm_source=github&utm_medium=readme&utm_campaign=predicted-crypto-race-02)
 
 Entry for the make.fun bounty **predicted-crypto-race-02**:
 https://make.fun/bounty/predicted-crypto-race-02
