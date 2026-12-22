@@ -67,15 +67,15 @@ def api_key() -> str:
 
 
 def http_json(method: str, url: str, key: str | None = None,
-              payload: dict | None = None) -> tuple[int, dict]:
+              payload: dict | None = None, timeout: int = 30) -> tuple[int, dict]:
     """HTTP via curl: the venue's edge rejects some stdlib TLS fingerprints."""
-    cmd = ["curl", "-sS", "--max-time", "30", "-X", method, url] + HEADERS
+    cmd = ["curl", "-sS", "--max-time", str(timeout), "-X", method, url] + HEADERS
     if key:
         cmd += ["-H", f"Authorization: Bearer {key}"]
     if payload is not None:
         cmd += ["-H", "Content-Type: application/json", "-d", json.dumps(payload)]
     cmd += ["-w", "\n%{http_code}"]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
+    out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout + 15)
     body, _, code = out.stdout.rpartition("\n")
     try:
         data = json.loads(body) if body.strip() else {}
@@ -192,7 +192,12 @@ class Bot:
             payload["notional"] = f"{notional:.2f}"
         else:
             payload["qty"] = f"{qty:.8f}".rstrip("0").rstrip(".")
-        code, data = http_json("POST", f"{API}/v1/orders", self.key, payload)
+        # Order placement can be slow at the venue edge; client_order_id is
+        # idempotent, so one retry with the identical body is safe.
+        code, data = http_json("POST", f"{API}/v1/orders", self.key, payload, timeout=60)
+        if code == 0:
+            time.sleep(5)
+            code, data = http_json("POST", f"{API}/v1/orders", self.key, payload, timeout=60)
         log("order", symbol=symbol, side=side, notional=notional, qty=qty,
             http=code, client_order_id=payload["client_order_id"],
             reply=str(data)[:240])
